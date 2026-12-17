@@ -21,20 +21,10 @@ os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "0")
 
 import gradio as gr
+import spaces
 import torch
 from huggingface_hub import snapshot_download
 from transformers import AutoModelForCausalLM, AutoTokenizer
-
-try:
-    import spaces
-except Exception:
-    class _SpacesFallback:
-        @staticmethod
-        def GPU(*args, **kwargs):
-            def decorate(fn):
-                return fn
-            return decorate
-    spaces = _SpacesFallback()
 
 
 ENGINE_REPO = "https://github.com/CocajolaOffical/town-story-engine.git"
@@ -197,8 +187,7 @@ def extract_json(text):
     return json.loads(text[start:end + 1])
 
 
-@spaces.GPU(duration=120)
-def generate_story_plan(rule, duration, main_name, second_name):
+def _generate_story_plan_impl(rule, duration, main_name, second_name):
     model, tokenizer = load_model()
     system = (
         "You are a professional Roblox-style vertical short-film writer and 3D scene director. "
@@ -371,6 +360,15 @@ STRICT STORY AND RENDER RULES:
     return {"title": title or "In This Town", "beats": clean_beats}
 
 
+@spaces.GPU(duration=120)
+def generate_story_plan(rule, duration, main_name, second_name):
+    # Catch inside the ZeroGPU worker so its wrapper cannot hide the real exception.
+    try:
+        return _generate_story_plan_impl(rule, duration, main_name, second_name)
+    except Exception:
+        return {"_worker_traceback": traceback.format_exc()}
+
+
 def stream_command(command, cwd, progress, label, timeout_seconds=5400):
     process = subprocess.Popen(
         command,
@@ -462,6 +460,9 @@ def create_video(rule, duration, main_name, second_name, progress=gr.Progress(tr
         ensure_model_cache()
         progress(0.06, desc="Writing the story and staging the scenes with Qwen3...")
         plan = generate_story_plan(rule.strip(), duration, main_name, second_name)
+        if isinstance(plan, dict) and plan.get("_worker_traceback"):
+            logs.append("QWEN GPU WORKER TRACEBACK:\n" + plan["_worker_traceback"])
+            raise RuntimeError("Qwen story generation failed inside the GPU worker; see full worker traceback below.")
         beats = plan["beats"]
         script = " ".join(beat["text"] for beat in beats)
         progress(0.15, desc="Preparing the 3D engine and Blender...")
