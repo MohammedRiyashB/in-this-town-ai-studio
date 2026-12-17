@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tarfile
 import threading
+import traceback
 import uuid
 import urllib.request
 from pathlib import Path
@@ -15,6 +16,9 @@ from pathlib import Path
 GRADIO_TEMP_DIR = Path(os.environ.get("GRADIO_TEMP_DIR", "/tmp/gradio"))
 GRADIO_TEMP_DIR.mkdir(parents=True, exist_ok=True)
 os.environ["GRADIO_TEMP_DIR"] = str(GRADIO_TEMP_DIR)
+# Avoid Xet transfers that can stall with a misleading 0/0 B progress display.
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+os.environ.setdefault("HF_HUB_ENABLE_HF_TRANSFER", "0")
 
 import gradio as gr
 import torch
@@ -155,6 +159,7 @@ def ensure_model_cache():
     if MODEL_PATH is None:
         MODEL_PATH = snapshot_download(
             repo_id=MODEL_ID,
+            max_workers=2,
         )
         print(f"Qwen3 model files ready: {MODEL_PATH}")
     return MODEL_PATH
@@ -550,7 +555,10 @@ def create_video(rule, duration, main_name, second_name, progress=gr.Progress(tr
         yield final_status, f"{plan['title']}\n\n{script}", str(served_video), "\n\n".join(logs)[-12000:]
     except Exception as exc:
         message = str(exc)
-        logs.append(message)
+        diagnostic = traceback.format_exc()
+        logs.append(f"ERROR: {message}")
+        logs.append("FULL TRACEBACK:\n" + diagnostic[-9000:])
+        print("VIDEO_GENERATION_FAILED:", diagnostic, flush=True)
         yield (
             f"⚠️ **Video generation stopped:** {message[:1800]}",
             "",
