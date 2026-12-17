@@ -9,6 +9,10 @@ import uuid
 import urllib.request
 from pathlib import Path
 
+GRADIO_TEMP_DIR = Path(os.environ.get("GRADIO_TEMP_DIR", "/tmp/gradio"))
+GRADIO_TEMP_DIR.mkdir(parents=True, exist_ok=True)
+os.environ["GRADIO_TEMP_DIR"] = str(GRADIO_TEMP_DIR)
+
 import gradio as gr
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -209,7 +213,7 @@ STRICT STORY AND RENDER RULES:
 - Use the user's town rule as the central story mechanic. Show the rule immediately, escalate it, add a twist, and finish with a funny or surprising payoff.
 - First narration beat must start with “In this town...” and show the rule happening right away.
 - Keep every beat short, clear and visual. Narration text must be the exact spoken line for that beat.
-- The only character role keys are leo and mia. leo is the main character; mia is the second character. Use these exact keys in place and in each action's who field.
+- The only character role keys are leo and mia. leo is the main character named ${main_name}; mia is the second character named ${second_name}. Use the supplied names naturally in the narration and use these exact keys in place and in each action's who field.
 - Supported locations only: school_front, school_hall, cafeteria, bedroom, driveway, park, playground, dining_room, doctor_office, north_pole, baseplate.
 - Supported action verbs only: run, walk, fall, face, wave, point, jump, get_up, shock, nod, turn, sit, sleep, hide, show.
 - Every beat must include both leo and mia positions as [x, y, yaw] numeric arrays.
@@ -298,6 +302,10 @@ STRICT STORY AND RENDER RULES:
                 item["xy"] = xy if isinstance(xy, list) and len(xy) == 2 else [0, 0]
             if verb == "turn":
                 item["turn"] = float(action.get("turn", 20))
+            if verb == "jump":
+                item["dx"] = float(action.get("dx", 0))
+                item["dy"] = float(action.get("dy", 0))
+                item["height"] = float(action.get("height", 2))
             actions.append(item)
 
         if not actions:
@@ -399,6 +407,13 @@ def create_video(rule, duration, main_name, second_name, progress=gr.Progress(tr
             cwd=ENGINE_DIR, timeout=900,
         )
         logs.append(check_out)
+        problem_match = re.search(r"(\d+) problem\(s\)", check_out)
+        if problem_match and int(problem_match.group(1)) > 0:
+            raise RuntimeError(
+                "The scene checker found " + problem_match.group(1) +
+                " staging problem(s). The app stopped before rendering so it will not present a broken video.\n" +
+                check_out[-5000:]
+            )
 
         progress(0.55, desc="Rendering the 3D scenes in Blender at 1080×1920...")
         render_out = stream_command(
@@ -434,8 +449,10 @@ def create_video(rule, duration, main_name, second_name, progress=gr.Progress(tr
             f"1080×1920 · 24 fps target · {size_mb:.1f} MB"
         )
         logs.append(f"Verified output: {output_video} ({size_mb:.1f} MB)")
+        served_video = GRADIO_TEMP_DIR / f"{slug}.mp4"
+        shutil.copy2(output_video, served_video)
         progress(1.0, desc="Finished — verified MP4 ready.")
-        yield final_status, f"{plan['title']}\n\n{script}", str(output_video), "\n\n".join(logs)[-12000:]
+        yield final_status, f"{plan['title']}\n\n{script}", str(served_video), "\n\n".join(logs)[-12000:]
     except Exception as exc:
         message = str(exc)
         logs.append(message)
