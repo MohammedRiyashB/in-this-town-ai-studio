@@ -1,0 +1,42 @@
+name: Deploy to Hugging Face Space
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-huggingface-space
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out GitHub repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check HF_TOKEN secret exists
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::error::Missing GitHub Actions secret HF_TOKEN. Add it in Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+
+      - name: Push app to Hugging Face Space
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          git remote add hf-space https://huggingface.co/spaces/Earthaioa/aivideogen
+          AUTH_HEADER="$(printf ':%s' "$HF_TOKEN" | base64 -w 0)"
+          git -c http.https://huggingface.co/.extraheader="AUTHORIZATION: Basic $AUTH_HEADER" \
+            push --force hf-space HEAD:main
