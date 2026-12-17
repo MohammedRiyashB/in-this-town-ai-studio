@@ -1,6 +1,9 @@
 import json
 import os
+import queue
 import re
+import signal
+import time
 import shutil
 import subprocess
 import tarfile
@@ -15,6 +18,7 @@ os.environ["GRADIO_TEMP_DIR"] = str(GRADIO_TEMP_DIR)
 
 import gradio as gr
 import torch
+from huggingface_hub import snapshot_download
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 try:
@@ -33,6 +37,7 @@ ENGINE_REPO = "https://github.com/CocajolaOffical/town-story-engine.git"
 ENGINE_COMMIT = "709befbdfc002d8065014fffa1e86fe174f5b930"
 ENGINE_DIR = Path("/tmp/in-this-town-engine")
 MODEL_ID = "Qwen/Qwen3-1.7B"
+MODEL_PATH = None
 BLENDER_VERSION = "4.5.3"
 BLENDER_URL = (
     "https://download.blender.org/release/Blender4.5/"
@@ -144,19 +149,35 @@ def ensure_runtime():
     print("Town Story Engine and Blender are ready.")
 
 
+def ensure_model_cache():
+    """Download model files before requesting a ZeroGPU allocation."""
+    global MODEL_PATH
+    if MODEL_PATH is None:
+        MODEL_PATH = snapshot_download(
+            repo_id=MODEL_ID,
+            resume_download=True,
+        )
+        print(f"Qwen3 model files ready: {MODEL_PATH}")
+    return MODEL_PATH
+
+
 def load_model():
     global MODEL, TOKENIZER
     if MODEL is not None and TOKENIZER is not None:
         return MODEL, TOKENIZER
     with MODEL_LOCK:
         if MODEL is None or TOKENIZER is None:
-            TOKENIZER = AutoTokenizer.from_pretrained(MODEL_ID)
+            model_path = MODEL_PATH or ensure_model_cache()
+            TOKENIZER = AutoTokenizer.from_pretrained(
+                model_path, local_files_only=True
+            )
             dtype = torch.float16 if torch.cuda.is_available() else torch.float32
             MODEL = AutoModelForCausalLM.from_pretrained(
-                MODEL_ID,
-                torch_dtype=dtype,
+                model_path,
+                dtype=dtype,
                 device_map="auto",
                 low_cpu_mem_usage=True,
+                local_files_only=True,
             )
             MODEL.eval()
     return MODEL, TOKENIZER
@@ -342,27 +363,79 @@ STRICT STORY AND RENDER RULES:
 
 def stream_command(command, cwd, progress, label, timeout_seconds=5400):
     process = subprocess.Popen(
-        command, cwd=str(cwd), stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT, text=True, bufsize=1,
+        command,
+        cwd=str(cwd),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
         env=dict(os.environ, PYTHONUNBUFFERED="1"),
+        start_new_session=(os.name == "posix"),
     )
+    line_queue = queue.Queue()
+
+    def read_output():
+        try:
+            if process.stdout is not None:
+                for line in process.stdout:
+                    line_queue.put(line)
+        finally:
+            line_queue.put(None)
+
+    reader = threading.Thread(target=read_output, name=f"{label}-output", daemon=True)
+    reader.start()
     lines = []
-    try:
-        for line in process.stdout:
-            clean = line.rstrip()
-            if clean:
-                lines.append(clean)
-                if len(lines) > 80:
-                    lines.pop(0)
-                progress(desc=f"{label}: {clean[:110]}")
-        code = process.wait(timeout=timeout_seconds)
-    except Exception:
-        process.kill()
-        process.wait()
-        raise
-    output = "\n".join(lines)
+    finished_reading = False
+    deadline = time.monotonic() + timeout_seconds
+
+    def stop_process_tree():
+        try:
+            if os.name == "posix":
+                os.killpg(process.pid, signal.SIGTERM)
+            else:
+                process.terminate()
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            try:
+                if os.name == "posix":
+                    os.killpg(process.pid, signal.SIGKILL)
+                else:
+                    process.kill()
+            except ProcessLookupError:
+                pass
+            process.wait()
+
+    while not finished_reading:
+        if time.monotonic() >= deadline:
+            stop_process_tree()
+            reader.join(timeout=5)
+            output = "\\n".join(lines)
+            raise RuntimeError(
+                f"{label} exceeded its {timeout_seconds}-second timeout. "
+                f"The render process was stopped. Last output:\\n{output[-6000:]}"
+            )
+        try:
+            item = line_queue.get(timeout=0.25)
+        except queue.Empty:
+            continue
+        if item is None:
+            finished_reading = True
+            continue
+        clean = item.rstrip()
+        if clean:
+            lines.append(clean)
+            if len(lines) > 120:
+                lines.pop(0)
+            progress(desc=f"{label}: {clean[:110]}")
+
+    code = process.wait(timeout=30)
+    reader.join(timeout=5)
+    output = "\\n".join(lines)
     if code != 0:
-        raise RuntimeError(f"{label} failed (exit {code}).\n{output[-6000:]}")
+        raise RuntimeError(f"{label} failed (exit {code}).\\n{output[-6000:]}")
     return output
 
 
@@ -375,7 +448,9 @@ def create_video(rule, duration, main_name, second_name, progress=gr.Progress(tr
     duration = int(duration)
     logs = []
     try:
-        progress(0.04, desc="Writing the story and staging the scenes with Qwen3...")
+        progress(0.02, desc="Preparing the Qwen3 story model files...")
+        ensure_model_cache()
+        progress(0.06, desc="Writing the story and staging the scenes with Qwen3...")
         plan = generate_story_plan(rule.strip(), duration, main_name, second_name)
         beats = plan["beats"]
         script = " ".join(beat["text"] for beat in beats)
@@ -427,7 +502,7 @@ def create_video(rule, duration, main_name, second_name, progress=gr.Progress(tr
             raise RuntimeError("The renderer exited but did not create a valid MP4 file.")
         probe = run_checked([
             "ffprobe", "-v", "error", "-show_entries",
-            "stream=codec_type,width,height,r_frame_rate",
+            "stream=codec_type,width,height,r_frame_rate,avg_frame_rate",
             "-show_entries", "format=duration",
             "-of", "json", str(output_video),
         ], timeout=60)
@@ -437,12 +512,27 @@ def create_video(rule, duration, main_name, second_name, progress=gr.Progress(tr
         )
         if not video_stream:
             raise RuntimeError("The output file has no video stream.")
+        audio_stream = next(
+            (s for s in details.get("streams", []) if s.get("codec_type") == "audio"), None
+        )
+        if not audio_stream:
+            raise RuntimeError("The MP4 has no audio stream; narration/music was not muxed.")
         if (video_stream.get("width"), video_stream.get("height")) != (1080, 1920):
             raise RuntimeError(
                 f"MP4 dimensions were {video_stream.get('width')}×{video_stream.get('height')}, "
                 "not the requested 1080×1920."
             )
+        rate = video_stream.get("avg_frame_rate") or video_stream.get("r_frame_rate") or "0/1"
+        try:
+            numerator, denominator = rate.split("/", 1)
+            actual_fps = float(numerator) / max(1.0, float(denominator))
+        except (TypeError, ValueError, ZeroDivisionError):
+            actual_fps = 0.0
+        if abs(actual_fps - 24.0) > 0.05:
+            raise RuntimeError(f"MP4 frame rate was {rate}, not 24 fps.")
         seconds = float(details.get("format", {}).get("duration", 0) or 0)
+        if seconds <= 0:
+            raise RuntimeError("The MP4 duration could not be verified.")
         size_mb = output_video.stat().st_size / (1024 * 1024)
         final_status = (
             f"✅ **MP4 rendered and verified.** {seconds:.1f}s · "
