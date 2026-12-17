@@ -1,0 +1,12 @@
+# HF Gradio/ZeroGPU provides Gradio, spaces and PyTorch; do not pin those platform packages.
+numpy<2
+scipy
+pillow
+opencv-python-headless
+soundfile
+pocketsphinx
+edge-tts
+transformers>=4.51.0
+accelerate>=1.0.0
+safetensors
+sentencepiece
