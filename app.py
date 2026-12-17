@@ -155,7 +155,6 @@ def ensure_model_cache():
     if MODEL_PATH is None:
         MODEL_PATH = snapshot_download(
             repo_id=MODEL_ID,
-            resume_download=True,
         )
         print(f"Qwen3 model files ready: {MODEL_PATH}")
     return MODEL_PATH
@@ -412,7 +411,7 @@ def stream_command(command, cwd, progress, label, timeout_seconds=5400):
         if time.monotonic() >= deadline:
             stop_process_tree()
             reader.join(timeout=5)
-            output = "\\n".join(lines)
+            output = "\n".join(lines)
             raise RuntimeError(
                 f"{label} exceeded its {timeout_seconds}-second timeout. "
                 f"The render process was stopped. Last output:\\n{output[-6000:]}"
@@ -433,7 +432,7 @@ def stream_command(command, cwd, progress, label, timeout_seconds=5400):
 
     code = process.wait(timeout=30)
     reader.join(timeout=5)
-    output = "\\n".join(lines)
+    output = "\n".join(lines)
     if code != 0:
         raise RuntimeError(f"{label} failed (exit {code}).\\n{output[-6000:]}")
     return output
