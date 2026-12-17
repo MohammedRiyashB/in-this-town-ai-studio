@@ -321,7 +321,13 @@ STRICT STORY AND RENDER RULES:
                 xy = action.get("xy", [0, 0])
                 item["xy"] = xy if isinstance(xy, list) and len(xy) == 2 else [0, 0]
             if verb == "turn":
-                item["turn"] = float(action.get("turn", 20))
+                # The engine's plan_story.py reads the key "yaw", not "turn".
+                item["yaw"] = float(action.get("yaw", action.get("turn", 20)))
+            if verb == "sit":
+                # Avoid guessing furniture names from an untrusted model response.
+                item["on"] = "floor"
+            if verb == "sleep" and set_name == "bedroom":
+                item["on"] = "bed"
             if verb == "jump":
                 item["dx"] = float(action.get("dx", 0))
                 item["dy"] = float(action.get("dy", 0))
