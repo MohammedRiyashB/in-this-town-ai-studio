@@ -24,6 +24,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Syntax-check the application
+        run: python -m py_compile app.py
       - name: Check the same dependency constraints as the Space
         run: |
           python -m pip install --upgrade pip
