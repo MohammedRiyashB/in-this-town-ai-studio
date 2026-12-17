@@ -1,0 +1,77 @@
+name: Diagnose Hugging Face Space build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/diagnose-space-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-check:
+    name: Resolve Python 3.12 dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check the same dependency constraints as the Space
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --dry-run --ignore-installed \
+            "datasets" "huggingface-hub>=0.30" "hf-transfer>=0.1.4" \
+            "protobuf<4" "click<8.1" "torch==2.13.0" \
+            -r requirements.txt "torch<=2.13.0" \
+            "gradio[oauth,mcp]==6.33.1" "uvicorn>=0.14.0" \
+            "websockets>=10.4" "spaces==0.52.1" "requests"
+          python -m pip check
+
+  space-build-diagnostics:
+    name: Fetch actual Hugging Face build and runtime logs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Wait for the Space build and print its actual logs
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python -m pip install --quiet --upgrade "huggingface_hub>=0.30"
+          python - <<'PY'
+          import os
+          import sys
+          from huggingface_hub import HfApi
+
+          repo_id = "Earthaioa/aivideogen"
+          token = os.environ.get("HF_TOKEN")
+          if not token:
+              raise SystemExit("GitHub Actions secret HF_TOKEN is missing.")
+
+          api = HfApi(token=token)
+          try:
+              runtime = api.wait_for_space(repo_id, timeout=900, poll_interval=10)
+          except TimeoutError:
+              runtime = api.get_space_runtime(repo_id)
+              print("SPACE_WAIT_TIMEOUT")
+          print("SPACE_STAGE=" + str(runtime.stage), flush=True)
+
+          for label, build in (("BUILD", True), ("RUNTIME", False)):
+              print("\\n===== " + label + " LOGS =====", flush=True)
+              try:
+                  lines = list(api.fetch_space_logs(repo_id, build=build, follow=False))
+                  if not lines:
+                      print("(no buffered lines returned)", flush=True)
+                  for line in lines[-500:]:
+                      print(line, end="" if line.endswith("\\n") else "\\n", flush=True)
+              except Exception as exc:
+                  print(label + "_LOG_FETCH_ERROR=" + repr(exc), flush=True)
+          if runtime.stage != "RUNNING":
+              sys.exit(1)
+          PY
