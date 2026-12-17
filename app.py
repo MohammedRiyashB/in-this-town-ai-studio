@@ -437,7 +437,7 @@ def stream_command(command, cwd, progress, label, timeout_seconds=5400):
             lines.append(clean)
             if len(lines) > 120:
                 lines.pop(0)
-            progress(desc=f"{label}: {clean[:110]}")
+            progress(0, desc=f"{label}: {clean[:110]}")
 
     code = process.wait(timeout=30)
     reader.join(timeout=5)
