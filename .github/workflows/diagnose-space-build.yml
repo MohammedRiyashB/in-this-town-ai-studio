@@ -5,6 +5,10 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/diagnose-space-build.yml"
+      - "requirements.txt"
+      - "app.py"
+      - "packages.txt"
+      - "README.md"
   workflow_dispatch:
 
 permissions:
