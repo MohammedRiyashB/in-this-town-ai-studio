@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.env
+keys.env
+settings.json
+engine/
+bounce/
+*.mp4
+*.wav
+*.mp3
+.cache/
