@@ -366,17 +366,20 @@ def normalize_story_plan(plan):
     for index, beat in enumerate(beats):
         line = str(beat.get("text", ""))
         lowered = line.lower()
-        needs_sleep = bool(re.search(r"\\b(asleep|sleep|sleeps|sleeping|slept)\\b", lowered))
+        needs_sleep = bool(
+            re.search(r"\b(asleep|sleep|sleeps|sleeping|slept)\b", lowered)
+            or any(isinstance(a, dict) and a.get("do") == "sleep" for a in (beat.get("do") or []))
+        )
         set_name = str(beat.get("set", "school_front"))
-        if needs_sleep or re.search(r"\\b(bed|bedroom)\\b", lowered):
+        if needs_sleep or re.search(r"\b(bed|bedroom)\\b", lowered):
             set_name = "bedroom"
-        elif re.search(r"\\b(hallway|hallways|school hall)\\b", lowered):
+        elif re.search(r"\b(hallway|hallways|school hall)\\b", lowered):
             set_name = "school_hall"
-        elif re.search(r"\\bcafeteria\\b", lowered):
+        elif re.search(r"\bcafeteria\\b", lowered):
             set_name = "cafeteria"
-        elif re.search(r"\\bpark\\b", lowered):
+        elif re.search(r"\bpark\\b", lowered):
             set_name = "park"
-        elif re.search(r"\\bdriveway\\b", lowered):
+        elif re.search(r"\bdriveway\\b", lowered):
             set_name = "driveway"
         if set_name not in ALLOWED_SETS:
             set_name = "school_front"
