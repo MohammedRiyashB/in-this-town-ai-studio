@@ -6,6 +6,7 @@ opencv-python-headless==4.11.0.86  # supports NumPy 1.x
 soundfile
 pocketsphinx==5.0.4  # CPython 3.12 manylinux wheel
 edge-tts
+click>=8.4.2,<9  # Hugging Face Hub 2.x CLI dependency
 transformers==5.27.1  # Gradio 6 requires huggingface-hub 1.x+; Qwen3 supports latest Transformers
 accelerate>=1.0.0,<2
 safetensors
