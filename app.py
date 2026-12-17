@@ -213,7 +213,7 @@ STRICT STORY AND RENDER RULES:
 - Use the user's town rule as the central story mechanic. Show the rule immediately, escalate it, add a twist, and finish with a funny or surprising payoff.
 - First narration beat must start with “In this town...” and show the rule happening right away.
 - Keep every beat short, clear and visual. Narration text must be the exact spoken line for that beat.
-- The only character role keys are leo and mia. leo is the main character named ${main_name}; mia is the second character named ${second_name}. Use the supplied names naturally in the narration and use these exact keys in place and in each action's who field.
+- The only character role keys are leo and mia. leo is the main character named {main_name}; mia is the second character named {second_name}. Use the supplied names naturally in the narration and use these exact keys in place and in each action's who field.
 - Supported locations only: school_front, school_hall, cafeteria, bedroom, driveway, park, playground, dining_room, doctor_office, north_pole, baseplate.
 - Supported action verbs only: run, walk, fall, face, wave, point, jump, get_up, shock, nod, turn, sit, sleep, hide, show.
 - Every beat must include both leo and mia positions as [x, y, yaw] numeric arrays.
