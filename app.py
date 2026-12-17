@@ -410,7 +410,7 @@ def normalize_story_plan(plan):
             if verb == "sleep":
                 action["who"] = "leo"
                 action["on"] = "bed"
-                action["at"] = "w1" if index == 0 else "w0"
+                action["at"] = "w0"
             safe_actions.append(action)
 
         if needs_sleep:
