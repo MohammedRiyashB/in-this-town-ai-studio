@@ -53,21 +53,37 @@ jobs:
           python - <<'PY'
           import os
           import sys
+          import time
           from huggingface_hub import HfApi
 
           repo_id = "Earthaioa/aivideogen"
+          expected_sha = os.environ["GITHUB_SHA"]
           token = os.environ.get("HF_TOKEN")
           if not token:
               raise SystemExit("GitHub Actions secret HF_TOKEN is missing.")
 
           api = HfApi(token=token)
-          try:
-              runtime = api.wait_for_space(repo_id, timeout=900, poll_interval=10)
-          except TimeoutError:
+          deadline = time.monotonic() + 900
+          runtime = None
+          while time.monotonic() < deadline:
+              info = api.repo_info(repo_id, repo_type="space")
               runtime = api.get_space_runtime(repo_id)
-              print("SPACE_WAIT_TIMEOUT")
-          print("SPACE_STAGE=" + str(runtime.stage), flush=True)
+              print(
+                  f"SPACE_SHA={info.sha} EXPECTED_SHA={expected_sha} "
+                  f"SPACE_STAGE={runtime.stage}",
+                  flush=True,
+              )
+              # Do not accidentally report a previous build's error as the current result.
+              if info.sha == expected_sha and runtime.stage in ("RUNNING", "BUILD_ERROR"):
+                  break
+              time.sleep(10)
+          else:
+              raise SystemExit(
+                  "Timed out waiting for the Space to deploy the GitHub commit "
+                  + expected_sha
+              )
 
+          print("SPACE_STAGE=" + str(runtime.stage), flush=True)
           for label, build in (("BUILD", True), ("RUNTIME", False)):
               print("\\n===== " + label + " LOGS =====", flush=True)
               try:
@@ -80,4 +96,3 @@ jobs:
                   print(label + "_LOG_FETCH_ERROR=" + repr(exc), flush=True)
           if runtime.stage != "RUNNING":
               sys.exit(1)
-          PY
