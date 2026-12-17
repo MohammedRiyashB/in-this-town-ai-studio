@@ -1,8 +1,8 @@
 # HF Gradio/ZeroGPU provides Gradio, spaces and PyTorch; do not pin those platform packages.
-numpy<2
+numpy==1.26.4  # stable NumPy 1.x ABI on Python 3.12
 scipy
 pillow
-opencv-python-headless
+opencv-python-headless==4.11.0.86  # supports NumPy 1.x
 soundfile
 pocketsphinx==5.0.4  # CPython 3.12 manylinux wheel
 edge-tts
