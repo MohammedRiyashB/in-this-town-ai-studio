@@ -385,18 +385,13 @@ def normalize_story_plan(plan):
             set_name = "school_front"
         beat["set"] = set_name
 
-        # Bedroom sleep is a fixed engine staging point; keep Mia well clear of the bed.
-        if set_name == "bedroom" and needs_sleep:
-            beat["place"] = {
-                "leo": [-8.6, -3.6, 0.0],
-                "mia": [3.5, 0.5, 0.0],
-            }
-        else:
-            spread = 4.0 if set_name == "bedroom" else (5.0 if set_name == "cafeteria" else 6.0)
-            beat["place"] = {
-                "leo": [-spread, 0.5, 0.0],
-                "mia": [spread, 0.5, 0.0],
-            }
+        # Keep both leads apart and inside each set's acting area.
+        spread = 4.0 if set_name == "bedroom" else (5.0 if set_name == "cafeteria" else 6.0)
+        main_y = -3.0 if index == 0 and not needs_sleep else 0.5
+        beat["place"] = {
+            "leo": [-spread, main_y, 0.0],
+            "mia": [spread, 0.5, 0.0],
+        }
 
         # Extras are intentionally disabled: the engine's default crowd can collide with itself.
         beat["life"] = [0, 0]
@@ -420,20 +415,17 @@ def normalize_story_plan(plan):
 
         if needs_sleep:
             beat["set"] = "bedroom"
-            beat["place"] = {
-                "leo": [-8.6, -3.6, 0.0],
-                "mia": [3.5, 0.5, 0.0],
-            }
             if not any(a.get("do") == "sleep" for a in safe_actions):
                 safe_actions.append({
-                    "who": "leo", "do": "sleep", "on": "bed",
-                    "at": "w1" if index == 0 else "w0",
+                    "who": "leo", "do": "sleep", "on": "bed", "at": "w0",
                 })
 
-        if index == 0:
-            # The opening must contain a genuinely visible hook action; use the engine's fall animation.
-            safe_actions = [a for a in safe_actions if not (a.get("who") == "leo" and a.get("do") == "fall")]
-            safe_actions.insert(0, {"who": "leo", "do": "fall", "at": "w0"})
+        if index == 0 and not needs_sleep:
+            # Start Leo 3.5 studs back and run him forward: a measurable opening hook, facing the front camera.
+            safe_actions = [a for a in safe_actions if a.get("do") not in ("run", "walk", "fall")]
+            safe_actions.insert(0, {
+                "who": "leo", "do": "run", "to": [-spread, 0.5], "at": "w0",
+            })
         if not safe_actions:
             safe_actions = [{"who": "leo", "do": "face", "face": "confused", "at": "w0"}]
         beat["do"] = safe_actions
