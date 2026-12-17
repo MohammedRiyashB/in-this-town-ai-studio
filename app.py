@@ -360,6 +360,99 @@ STRICT STORY AND RENDER RULES:
     return {"title": title or "In This Town", "beats": clean_beats}
 
 
+def normalize_story_plan(plan):
+    """Convert the model's draft into collision-safe, camera-readable engine staging."""
+    beats = plan.get("beats") or []
+    for index, beat in enumerate(beats):
+        line = str(beat.get("text", ""))
+        lowered = line.lower()
+        needs_sleep = bool(re.search(r"\\b(asleep|sleep|sleeps|sleeping|slept)\\b", lowered))
+        set_name = str(beat.get("set", "school_front"))
+        if needs_sleep or re.search(r"\\b(bed|bedroom)\\b", lowered):
+            set_name = "bedroom"
+        elif re.search(r"\\b(hallway|hallways|school hall)\\b", lowered):
+            set_name = "school_hall"
+        elif re.search(r"\\bcafeteria\\b", lowered):
+            set_name = "cafeteria"
+        elif re.search(r"\\bpark\\b", lowered):
+            set_name = "park"
+        elif re.search(r"\\bdriveway\\b", lowered):
+            set_name = "driveway"
+        if set_name not in ALLOWED_SETS:
+            set_name = "school_front"
+        beat["set"] = set_name
+
+        # Bedroom sleep is a fixed engine staging point; keep Mia well clear of the bed.
+        if set_name == "bedroom" and needs_sleep:
+            beat["place"] = {
+                "leo": [-8.6, -3.6, 0.0],
+                "mia": [3.5, 0.5, 0.0],
+            }
+        else:
+            spread = 4.0 if set_name == "bedroom" else (5.0 if set_name == "cafeteria" else 6.0)
+            beat["place"] = {
+                "leo": [-spread, 0.5, 0.0],
+                "mia": [spread, 0.5, 0.0],
+            }
+
+        # Extras are intentionally disabled: the engine's default crowd can collide with itself.
+        beat["life"] = [0, 0]
+
+        safe_actions = []
+        for action in beat.get("do") or []:
+            if not isinstance(action, dict):
+                continue
+            verb = str(action.get("do", "")).lower()
+            if verb in ("run", "walk", "turn"):
+                # Horizontal travel and arbitrary turns were causing cast overlaps and back-of-head shots.
+                continue
+            if verb == "jump":
+                action["dx"] = 0.0
+                action["dy"] = 0.0
+            if verb == "sleep":
+                action["who"] = "leo"
+                action["on"] = "bed"
+                action["at"] = "w1" if index == 0 else "w0"
+            safe_actions.append(action)
+
+        if needs_sleep:
+            beat["set"] = "bedroom"
+            beat["place"] = {
+                "leo": [-8.6, -3.6, 0.0],
+                "mia": [3.5, 0.5, 0.0],
+            }
+            if not any(a.get("do") == "sleep" for a in safe_actions):
+                safe_actions.append({
+                    "who": "leo", "do": "sleep", "on": "bed",
+                    "at": "w1" if index == 0 else "w0",
+                })
+
+        if index == 0:
+            # The opening must contain a genuinely visible hook action; use the engine's fall animation.
+            safe_actions = [a for a in safe_actions if not (a.get("who") == "leo" and a.get("do") == "fall")]
+            safe_actions.insert(0, {"who": "leo", "do": "fall", "at": "w0"})
+        if not safe_actions:
+            safe_actions = [{"who": "leo", "do": "face", "face": "confused", "at": "w0"}]
+        beat["do"] = safe_actions
+
+        # Fixed world-front cameras avoid automatic orbit angles that hide Roblox face decals.
+        words = line.split()
+        beat["shots"] = [
+            {
+                "on": "leo" if (word_index // 6) % 2 == 0 else "mia",
+                "at": f"w{word_index}",
+                "size": "medium",
+                "height": "chest",
+                "az": 0,
+                "world_az": True,
+                "move": "push",
+                "amount": 0.12,
+            }
+            for word_index in range(0, max(1, len(words)), 6)
+        ]
+    return plan
+
+
 @spaces.GPU(duration=120)
 def generate_story_plan(rule, duration, main_name, second_name):
     # Catch inside the ZeroGPU worker so its wrapper cannot hide the real exception.
@@ -463,6 +556,7 @@ def create_video(rule, duration, main_name, second_name, progress=gr.Progress(tr
         if isinstance(plan, dict) and plan.get("_worker_traceback"):
             logs.append("QWEN GPU WORKER TRACEBACK:\n" + plan["_worker_traceback"])
             raise RuntimeError("Qwen story generation failed inside the GPU worker; see full worker traceback below.")
+        plan = normalize_story_plan(plan)
         beats = plan["beats"]
         script = " ".join(beat["text"] for beat in beats)
         progress(0.15, desc="Preparing the 3D engine and Blender...")
